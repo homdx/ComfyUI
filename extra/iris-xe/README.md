@@ -72,6 +72,28 @@ Set `LTX25_IRIS_NATIVE_UNPACK=1` in the server environment and launch with the s
 
 For an end-to-end comparison, render the same fixed-seed 9-frame, 640×384 graph with eight sampling steps in each fresh process. Record both the eight-step sampler time and the complete prompt time. HD refinement can be measured separately by running the matching HD graph immediately after the preview in each process. Verify that the HD log shows just the three refinement steps.
 
+## Consolidated ComfyUI-GGUF patch
+
+The current local Iris edits to `dequant.py`, `loader.py`, and `ops.py` are also
+captured in `gguf-iris-xpu-current.patch`. It applies to a clean
+`ComfyUI-GGUF` checkout at base commit `6ea2651` and consolidates the Iris CPU
+unpack dispatch (Q4_K/Q6_K and mixed formats), Gemma 4 GGUF metadata support,
+and the GGML tensor cast fix. It does not contain the generated `.so` binary.
+
+From the ComfyUI repository root, with the nested plugin still at that clean
+base revision:
+
+```bash
+node=custom_nodes/ComfyUI-GGUF
+git -C "$node" apply --check "$PWD/extra/iris-xe/gguf-iris-xpu-current.patch"
+g++ -O3 -fPIC -shared -fopenmp -ffp-contract=off \
+  extra/iris-xe/unpack.cpp -o "$node/libiris_unpack.so"
+git -C "$node" apply "$PWD/extra/iris-xe/gguf-iris-xpu-current.patch"
+```
+
+Do not apply this consolidated patch on top of the individual GGUF patches or
+to the already-patched live checkout. Restart ComfyUI after applying it.
+
 ### Native Q2_K, Q3_K, Q5_K and Q8_0
 
 With both the native unpacker and the mixed-qtypes fallback installed, rebuild the library from this revision and apply the additional plugin patch. Run these commands from the ComfyUI root while the server is stopped.

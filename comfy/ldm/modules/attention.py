@@ -367,40 +367,43 @@ def attention_sub_quad(query, key, value, heads, mask=None, attn_precision=None,
         tile_elements = max(1, int(score_bytes) // (batch_x_heads * bytes_per_token))
         kv_chunk_size = min(max(1, k_tokens), tile_elements)
         query_chunk_size = min(4096, tile_elements // kv_chunk_size)
-        # Experimental, opt-in override for very long unmasked XPU self-attention.
-        # Only grow the source planner's query tile; never shrink it (batch-1
-        # shapes can already have a source tile larger than 96).
-        # The default planner remains unchanged unless the A/B launcher sets this flag.
-        if os.environ.get("LTX25_IRIS_ATTENTION_Q96") == "1":
-            candidate_score_bytes = batch_x_heads * min(96, q_tokens) * k_tokens * bytes_per_token
-            apply_q96 = (
-                q_tokens == k_tokens
-                and q_tokens >= 12000
-                and kv_chunk_size == k_tokens
-                and mask is None
-                and query_chunk_size < 96
-                and candidate_score_bytes <= safe_score_budget
-            )
-            source_query_chunk_size = query_chunk_size
-            if apply_q96:
-                query_chunk_size = 96
-            log_key = (q_tokens, k_tokens, mask is not None, kv_chunk_size, source_query_chunk_size)
-            if log_key not in _IRIS_LONG_ATTENTION_Q96_LOGGED:
-                _IRIS_LONG_ATTENTION_Q96_LOGGED.add(log_key)
-                status = "active" if apply_q96 else "bypassed"
-                logging.info(
-                    "Iris long-attention q96 %s: q_tokens=%d k_tokens=%d mask=%s "
-                    "query_tile=%d->%d threshold=12000 candidate_score_mib=%.1f "
-                    "safe_budget_mib=%.1f",
-                    status,
-                    q_tokens,
-                    k_tokens,
-                    "present" if mask is not None else "none",
-                    source_query_chunk_size,
-                    query_chunk_size,
-                    candidate_score_bytes / 1024**2,
-                    safe_score_budget / 1024**2,
-                )
+        # Experimental long-context attention tile for XPU self-attention.
+        # Grows the query tile from the source planner's value (typically 64-4096)
+        # to 96 (or 128 when 96 does not fit the score budget) for very long
+        # unmasked self-attention shapes. Reduces the number of query chunks and
+        # improves score-tile reuse on Iris Xe. Disabled by LTX25_IRIS_ATTENTION_Q96=0.
+        iris_q96 = os.environ.get("LTX25_IRIS_ATTENTION_Q96")
+        iris_q96_disabled = iris_q96 == "0"
+        iris_q96_forced = iris_q96 == "1"
+        if not iris_q96_disabled and query.device.type == "xpu":
+            from comfy.system_memory import virtual_memory_available
+            safe_score_budget = min(int(mem_free_total) // 4, int(virtual_memory_available()) // 4)
+            if (q_tokens == k_tokens
+                    and q_tokens >= 12000
+                    and kv_chunk_size == k_tokens
+                    and mask is None
+                    and query_chunk_size < 96):
+                for candidate in (96, 128):
+                    candidate_score_bytes = batch_x_heads * min(candidate, q_tokens) * k_tokens * bytes_per_token
+                    if candidate_score_bytes > safe_score_budget:
+                        continue
+                    apply_tile = (
+                        iris_q96_forced
+                        or (iris_q96 is None and query_chunk_size < candidate)
+                    )
+                    if apply_tile:
+                        source_query_chunk_size = query_chunk_size
+                        query_chunk_size = candidate
+                        log_key = (q_tokens, k_tokens, mask is not None, kv_chunk_size, source_query_chunk_size)
+                        if log_key not in _IRIS_LONG_ATTENTION_Q96_LOGGED:
+                            _IRIS_LONG_ATTENTION_Q96_LOGGED.add(log_key)
+                            logging.info(
+                                "Iris long-attention tile auto: q_tokens=%d k_tokens=%d mask=%s "
+                                "query_tile=%d->%d candidate_score_mib=%.1f safe_budget_mib=%.1f",
+                                q_tokens, k_tokens, "none", source_query_chunk_size, query_chunk_size,
+                                candidate_score_bytes / 1024**2, safe_score_budget / 1024**2,
+                            )
+                        break
     else:
         for x in [4096, 2048, 1024, 512, 256]:
             count = mem_free_total / (batch_x_heads * bytes_per_token * x * 4.0)

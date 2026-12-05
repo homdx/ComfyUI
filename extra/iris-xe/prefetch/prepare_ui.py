@@ -37,6 +37,8 @@ def main():
     plugin.mkdir(exist_ok=True)
     shutil.copyfile(HERE / "ui_plugin.py", plugin / "__init__.py")
     shutil.copyfile(HERE / "prefetch.py", plugin / "prefetch.py")
+    shutil.copyfile(HERE / "ffn_variants.py", plugin / "ffn_variants.py")
+    shutil.copyfile(HERE / "ffn_stages.py", plugin / "ffn_stages.py")
     source = HERE / "LTX25_T2V_Cup_Q5_9f_Prefetch_AB.json"
     dest = APP / "user/default/workflows" / source.name
     dest.parent.mkdir(parents=True, exist_ok=True)

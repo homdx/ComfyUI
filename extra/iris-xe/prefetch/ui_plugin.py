@@ -19,4 +19,8 @@ if os.environ.get("LTX25_IRIS_PREFETCH") == "1":
     SamplerCustomAdvanced.sample = SamplerCustomAdvanced.__dict__["execute"]
     logging.info("Experimental Iris single-weight prefetch ENABLED (standard sampler node)")
 
+if os.environ.get("LTX25_IRIS_FFN_MODE", "control") != "control":
+    from .ffn_variants import install
+    install()
+
 NODE_CLASS_MAPPINGS = {}
